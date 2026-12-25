@@ -47,6 +47,32 @@ function qsa(selector, parent = document) {
   return parent.querySelectorAll(selector);
 }
 
+// Restore only values offered by the page. Run the same callbacks as a click
+// before loading raw dimensions, without generating a user interaction event.
+function bindCalculatorToggle(container, param, onChange) {
+  const options = qsa('.toggle-option', container);
+  const sharedValue = getUrlParams()[param];
+  let current = qs('input:checked', container).value;
+
+  options.forEach(option => {
+    const input = qs('input', option);
+    if (!input) return;
+
+    const select = () => {
+      options.forEach(opt => opt.classList.toggle('is-active', opt === option));
+      input.checked = true;
+      if (input.value !== current) {
+        current = input.value;
+        if (onChange) onChange(current);
+      }
+    };
+    option.addEventListener('click', select);
+    if (input.value === sharedValue) select();
+  });
+
+  return () => current;
+}
+
 // ===== UNIT CONVERSION UI =====
 
 /**
@@ -58,37 +84,7 @@ function initUnitToggle(toggleContainerId, onUnitChange) {
   const container = $(toggleContainerId);
   if (!container) return;
 
-  const options = qsa('.toggle-option', container);
-  let currentUnit = 'metres';
-
-  options.forEach(option => {
-    const input = qs('input', option);
-    if (input && input.checked) {
-      currentUnit = input.value;
-    }
-
-    option.addEventListener('click', () => {
-      const input = qs('input', option);
-      if (!input) return;
-
-      // Update visual state
-      options.forEach(opt => opt.classList.remove('is-active'));
-      option.classList.add('is-active');
-      input.checked = true;
-
-      const newUnit = input.value;
-      if (newUnit !== currentUnit) {
-        currentUnit = newUnit;
-        if (onUnitChange) {
-          onUnitChange(newUnit);
-        }
-      }
-    });
-  });
-
-  return {
-    getUnit: () => currentUnit
-  };
+  return { getUnit: bindCalculatorToggle(container, 'unit', onUnitChange) };
 }
 
 /**
@@ -183,6 +179,9 @@ function initWastageSlider(sliderId, valueDisplayId, onChange) {
   const slider = $(sliderId);
   const display = $(valueDisplayId);
   if (!slider) return;
+
+  const sharedWaste = getUrlParams().waste;
+  if (sharedWaste !== undefined) slider.value = sharedWaste;
 
   const updateDisplay = () => {
     const value = slider.value;
@@ -440,9 +439,6 @@ function initShapeToggle(toggleContainerId, fieldsConfig, onShapeChange) {
   const container = $(toggleContainerId);
   if (!container) return;
 
-  const options = qsa('.toggle-option', container);
-  let currentShape = 'round';
-
   const updateFields = (shape) => {
     // Show/hide fields based on shape
     if (fieldsConfig.round) {
@@ -463,35 +459,12 @@ function initShapeToggle(toggleContainerId, fieldsConfig, onShapeChange) {
     }
   };
 
-  options.forEach(option => {
-    const input = qs('input', option);
-    if (input && input.checked) {
-      currentShape = input.value;
-      updateFields(currentShape);
-    }
-
-    option.addEventListener('click', () => {
-      const input = qs('input', option);
-      if (!input) return;
-
-      options.forEach(opt => opt.classList.remove('is-active'));
-      option.classList.add('is-active');
-      input.checked = true;
-
-      const newShape = input.value;
-      if (newShape !== currentShape) {
-        currentShape = newShape;
-        updateFields(newShape);
-        if (onShapeChange) {
-          onShapeChange(newShape);
-        }
-      }
-    });
+  updateFields(qs('input:checked', container).value);
+  const getShape = bindCalculatorToggle(container, 'shape', shape => {
+    updateFields(shape);
+    if (onShapeChange) onShapeChange(shape);
   });
-
-  return {
-    getShape: () => currentShape
-  };
+  return { getShape };
 }
 
 // ===== MOBILE NAVIGATION =====
@@ -885,7 +858,11 @@ function initShareButtons(config) {
   if (shareBtn) {
     shareBtn.addEventListener('click', async () => {
       const values = config.getValues();
-      const shareUrl = buildShareUrl(values);
+      const shareUrl = buildShareUrl({
+        ...values,
+        unit: qs('#unit-toggle input:checked')?.value,
+        shape: qs('#shape-toggle input:checked')?.value
+      });
       if (await copyToClipboard(shareUrl, 'Link copied to clipboard!')) {
         trackCalculatorEvent('share', { method: 'copy_link', content_type: 'calculator' });
       }
